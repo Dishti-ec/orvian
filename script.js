@@ -4,13 +4,14 @@ const dstr=d=>d.toLocaleDateString('en-CA'),d0=()=>dstr(new Date()),ad=n=>{const
 const PR=['Critical','High','Medium','Low'],ST={backlog:'Backlog',todo:'To Do',progress:'In Progress',blocked:'Blocked',done:'Completed',cancelled:'Cancelled'};
 const PS=['Idea','Planning','Active','On Hold','Blocked','Completed'],CAT=['Software','Research','Creative','Writing','Personal','Other'],MS=['Not Started','In Progress','Completed','Blocked'],IS=['Inbox','Exploring','Approved','Converted','Rejected'];
 const NAV=[['today','Today','☀'],['dash','Command Centre','◎'],['ai','AI Ecosystem','✧'],['tasks','My Tasks','☑'],['projects','Projects','▦'],['ms','Milestones','◆'],['cal','Calendar','▤'],['ideas','Ideas & Inbox','✦'],['notes','Notes','✎'],['act','Activity','∿'],['rev','Weekly Review','↻'],['arch','Archive','▣'],['set','Settings','⚙']];
-let S,db,view='today',arg=null,tf='all',tv='list',calM=0,q='',tm,saveQueue=Promise.resolve(),saveFailed=false;
+let S,db,view='today',arg=null,tf='all',tv='list',calM=0,q='',tm,saveQueue=Promise.resolve(),saveFailed=false,backupMessage='',backupMessageError=false,restoreInProgress=false;
+const BACKUP_FORMAT='orvian-workspace-backup',BACKUP_VERSION=1,THEME_KEYS=['system','light','dark','sunset','ocean','forest','grape'];
 const idb=()=>new Promise((resolve,reject)=>{let request,blocked=false;try{request=indexedDB.open('pos',1);request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('kv'))request.result.createObjectStore('kv')};request.onsuccess=()=>{if(blocked)request.result.close();else resolve(request.result)};request.onerror=()=>reject(request.error||new Error('Unable to open local storage.'));request.onblocked=()=>{blocked=true;reject(new Error('Local storage is blocked by another open connection.'))}}catch(error){reject(error)}});
-const kv=(m,v)=>new Promise((resolve,reject)=>{let tx,request,result;try{tx=db.transaction('kv',m=='get'?'readonly':'readwrite');const store=tx.objectStore('kv');request=m=='get'?store.get('s'):store.put(v,'s')}catch(error){reject(error);return}const fail=()=>reject(request.error||tx.error||new Error('Local storage transaction failed.'));request.onsuccess=()=>{result=request.result};request.onerror=fail;tx.onerror=fail;tx.onabort=fail;tx.oncomplete=()=>resolve(result)});
+const kv=(m,v)=>new Promise((resolve,reject)=>{let tx,request,result;try{tx=db.transaction('kv',m=='get'?'readonly':'readwrite');const store=tx.objectStore('kv');request=m=='get'?store.get('s'):store.put(v,'s')}catch(error){reject(error);return}const fail=()=>{let error=tx.error;try{error=request.error||error}catch(accessError){error=error||accessError}reject(error||new Error('Local storage transaction failed.'))};request.onsuccess=()=>{result=request.result};request.onerror=fail;tx.onerror=fail;tx.onabort=fail;tx.oncomplete=()=>resolve(result)});
 const writeSnapshot=snapshot=>{const write=saveQueue.then(()=>kv('put',snapshot));saveQueue=write.then(()=>undefined,()=>undefined);return write};
 const saveNow=()=>{clearTimeout(tm);tm=null;if(!db||!S)return Promise.reject(new Error('Local storage is not available.'));let snapshot;try{snapshot=JSON.parse(JSON.stringify(S))}catch(error){return Promise.reject(error)}return writeSnapshot(snapshot)};
 const reportSaveFailure=error=>{console.error('Unable to save workspace data.',error);saveFailed=true;toast('Save failed. Keep this tab open; changes may not be stored.')};
-const sv=()=>{clearTimeout(tm);tm=setTimeout(()=>{tm=null;saveNow().then(()=>{if(saveFailed){saveFailed=false;toast('Workspace data saved again.')}}).catch(reportSaveFailure)},250)};
+const sv=()=>{if(restoreInProgress)return;clearTimeout(tm);tm=setTimeout(()=>{tm=null;saveNow().then(()=>{if(saveFailed){saveFailed=false;toast('Workspace data saved again.')}}).catch(reportSaveFailure)},250)};
 const cm=()=>{sv();render()},log=x=>{S.log.unshift({t:Date.now(),x});S.log=S.log.slice(0,300)};
 function seed(){const s={projects:[],phases:[],ms:[],tasks:[],ideas:[],notes:[],reviews:[],log:[],focus:'',theme:'system'};
 const P=(n,c,st,pr)=>{const o={id:uid(),n,c,st,pr,d:'',tgt:'',repo:'',cr:Date.now()};s.projects.push(o);return o};
@@ -22,26 +23,89 @@ const m1=M(a,'Architecture baseline','Completed'),m2=M(b,'Tenant DB connections'
 T('Design architecture',q,m1,'done','High');T('Tenant connection manager',q,m2,'done','High');T('Provisioning retry logic',q,m3,'progress','Critical',d0());T('Run tenant migrations',q,m3,'todo','High',ad(3));T('Draft entitlement schema',q,m4,'backlog','Medium');
 [['Portfolio','Software','Active','High','Ship Dishtiverse hero section'],['Research','Research','Active','High','Run Gujarati quantization baseline'],['KRISHTI','Creative','On Hold','Medium','Revisit module plan'],['Astronymic','Creative','Planning','Medium','Sketch first letters'],['Substack – Formal','Writing','Active','Medium','Outline next essay'],['Substack – Unfiltered','Writing','Active','Low','Draft a short reflection']].forEach(([n,c,st,pr,t])=>{const p=P(n,c,st,pr),h=H(p,'Phase 1','In Progress'),m=M(h,'First checkpoint','In Progress',ad(14));T(t,p,m,'todo',pr,ad(2))});
 s.ideas.push({id:uid(),t:'Weekly review as a ritual',d:'',st:'Inbox',cr:Date.now(),ref:null});s.log.push({t:Date.now(),x:'Workspace created with 7 seeded tracks'});return s}
+const isObject=value=>!!value&&typeof value=='object'&&!Array.isArray(value);
+const hasOnlyStrings=(record,keys)=>keys.every(key=>record[key]===undefined||typeof record[key]=='string');
+const validId=value=>typeof value=='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+const validFlag=value=>value===undefined||value===0||value===1||value===false||value===true;
 function validateBackup(data){
- if(!data||typeof data!='object'||Array.isArray(data))return'Backup must contain a JSON object.';
+ if(!isObject(data))return'Backup must contain a JSON object.';
  const fields={projects:['id','n'],phases:['id','p','n'],ms:['id','ph','p','n'],tasks:['id','t'],ideas:['id','t'],notes:['id'],reviews:['dt'],log:['x']};
  for(const [name,required] of Object.entries(fields)){
   if(!Array.isArray(data[name]))return`Backup is missing the ${name} collection.`;
-  if(data[name].some(record=>!record||typeof record!='object'||Array.isArray(record)||required.some(key=>typeof record[key]!='string')))return`Backup contains an invalid ${name} record.`;
- }
- const projectIds=new Set(data.projects.map(project=>project.id)),phaseById=new Map(data.phases.map(phase=>[phase.id,phase])),milestoneById=new Map(data.ms.map(milestone=>[milestone.id,milestone]));
- if(data.phases.some(phase=>!projectIds.has(phase.p)))return'Backup contains a phase linked to a missing project.';
- if(data.ms.some(milestone=>!phaseById.has(milestone.ph)||phaseById.get(milestone.ph).p!=milestone.p))return'Backup contains a milestone with an invalid phase or project.';
- if(data.ms.some(milestone=>milestone.dep&&(!milestoneById.has(milestone.dep)||milestoneById.get(milestone.dep).p!=milestone.p)))return'Backup contains a milestone with an invalid dependency.';
- if(data.tasks.some(task=>(task.p&&!projectIds.has(task.p))||(task.m&&!milestoneById.has(task.m))))return'Backup contains a task linked to a missing project or milestone.';
- if(data.ai!=null){
-  if(typeof data.ai!='object'||Array.isArray(data.ai))return'Backup contains invalid AI ecosystem data.';
-  const aiFields={emails:['id','name','email'],regs:['id'],log:['type'],plats:['id','n']};
-  for(const [name,required] of Object.entries(aiFields)){
-   if(!Array.isArray(data.ai[name])||data.ai[name].some(record=>!record||typeof record!='object'||Array.isArray(record)||required.some(key=>typeof record[key]!='string')))return`Backup contains an invalid AI ${name} collection.`;
+  const records=data[name],ids=new Set();
+  for(const record of records){
+   if(!isObject(record)||required.some(key=>typeof record[key]!='string'))return`Backup contains an invalid ${name} record.`;
+   if(record.id!==undefined&&(!validId(record.id)||ids.has(record.id)))return`Backup contains an invalid or duplicate ${name} ID.`;
+   if(record.id!==undefined)ids.add(record.id);
   }
  }
+ const validDate=value=>typeof value=='string'&&(!value||Number.isFinite(Date.parse(value)));
+ const validNumber=value=>typeof value=='number'&&Number.isFinite(value);
+ const validOptionalNumber=value=>value===undefined||validNumber(value);
+ const validNonNegative=value=>value===undefined||value===''||(validNumber(value)&&value>=0);
+ const projectIds=new Set(data.projects.map(project=>project.id)),phaseById=new Map(data.phases.map(phase=>[phase.id,phase])),milestoneById=new Map(data.ms.map(milestone=>[milestone.id,milestone])),taskById=new Map(data.tasks.map(task=>[task.id,task]));
+ if(data.projects.some(project=>!hasOnlyStrings(project,['c','st','d','tgt','repo'])||(project.c!==undefined&&!['Software','Research','Creative','Writing','Personal','Other'].includes(project.c))||(project.st!==undefined&&!['Idea','Planning','Active','On Hold','Blocked','Completed'].includes(project.st))||(project.pr!==undefined&&!['Critical','High','Medium','Low'].includes(project.pr))||!validDate(project.tgt||'')||!validOptionalNumber(project.cr)||!validFlag(project.arch)))return'Backup contains invalid project fields.';
+ if(data.phases.some(phase=>!hasOnlyStrings(phase,['st'])||(phase.st!==undefined&&!['Not Started','In Progress','Completed'].includes(phase.st))||!projectIds.has(phase.p)))return'Backup contains a phase with invalid fields or a missing project.';
+ if(data.ms.some(milestone=>!hasOnlyStrings(milestone,['st','due','dep'])||(milestone.st!==undefined&&!['Not Started','In Progress','Completed','Blocked'].includes(milestone.st))||!validDate(milestone.due||'')||!phaseById.has(milestone.ph)||phaseById.get(milestone.ph).p!=milestone.p))return'Backup contains a milestone with invalid fields or an invalid phase or project.';
+ if(data.ms.some(milestone=>milestone.dep&&(!milestoneById.has(milestone.dep)||milestoneById.get(milestone.dep).p!=milestone.p||milestone.dep==milestone.id)))return'Backup contains a milestone with an invalid dependency.';
+ const visitMilestones=(id,active=new Set(),visited=new Set())=>{if(active.has(id))return false;if(visited.has(id))return true;active.add(id);const dependency=milestoneById.get(id).dep;if(dependency&&!visitMilestones(dependency,active,visited))return false;active.delete(id);visited.add(id);return true};
+ const checkedMilestones=new Set();for(const milestone of data.ms)if(!visitMilestones(milestone.id,new Set(),checkedMilestones))return'Backup contains a circular milestone dependency.';
+ const projectById=new Map(data.projects.map(project=>[project.id,project]));
+ if(data.tasks.some(task=>!hasOnlyStrings(task,['st','pr','p','m','par','due','d','my'])||(task.st!==undefined&&!['backlog','todo','progress','blocked','done','cancelled'].includes(task.st))||(task.pr!==undefined&&!['Critical','High','Medium','Low'].includes(task.pr))||!validDate(task.due||'')||!validOptionalNumber(task.cr)||!validOptionalNumber(task.done)||!validFlag(task.arch)||(task.p&&!projectIds.has(task.p))||(task.m&&(!milestoneById.has(task.m)||milestoneById.get(task.m).p!=task.p))||(task.par&&(!taskById.has(task.par)||task.par==task.id))))return'Backup contains a task with invalid fields or an invalid project, milestone, or parent link.';
+ if(data.tasks.some(task=>task.p&&task.m&&projectById.get(task.p)!==projectById.get(milestoneById.get(task.m).p)))return'Backup contains a task linked to a milestone in a different project.';
+ const visitParents=(id,active=new Set(),visited=new Set())=>{if(active.has(id))return false;if(visited.has(id))return true;active.add(id);const parent=taskById.get(id).par;if(parent&&!visitParents(parent,active,visited))return false;active.delete(id);visited.add(id);return true};
+ const checkedParents=new Set();for(const task of data.tasks)if(!visitParents(task.id,new Set(),checkedParents))return'Backup contains a circular subtask relationship.';
+ if(data.ideas.some(idea=>!hasOnlyStrings(idea,['d','st'])||(idea.st!==undefined&&!['Inbox','Exploring','Approved','Converted','Rejected'].includes(idea.st))||!validOptionalNumber(idea.cr)||(idea.ref!==undefined&&idea.ref!==null&&typeof idea.ref!='string')))return'Backup contains invalid idea fields.';
+ if(data.notes.some(note=>!hasOnlyStrings(note,['t','b','p'])||!validFlag(note.pin)||!validOptionalNumber(note.up)||(note.p&&!projectIds.has(note.p))))return'Backup contains invalid note fields or a missing project link.';
+ if(data.reviews.some(review=>!hasOnlyStrings(review,['rf','nx'])||!validNumber(review.n)||!validNumber(review.o)))return'Backup contains invalid weekly review fields.';
+ if(data.log.some(entry=>!validNumber(entry.t)))return'Backup contains invalid activity log timestamps.';
+ if(data.focus!==undefined&&typeof data.focus!='string')return'Backup contains an invalid focus setting.';
+ if(data.theme!==undefined&&!THEME_KEYS.includes(data.theme))return'Backup contains an unsupported theme.';
+ if(data.pom!==undefined&&(!isObject(data.pom)||!hasOnlyStrings(data.pom,['d'])||!validOptionalNumber(data.pom.n)||!validDate(data.pom.d||'')))return'Backup contains invalid focus timer history.';
+ if(data.ai!==undefined){
+  const ai=data.ai;
+  if(!isObject(ai))return'Backup contains invalid AI ecosystem data.';
+  const aiFields={emails:['id','name','email'],regs:['id'],log:['type'],plats:['id','n']},aiIds={};
+  for(const [name,required] of Object.entries(aiFields)){
+   if(!Array.isArray(ai[name]))return`Backup is missing the AI ${name} collection.`;
+   aiIds[name]=new Set();
+   for(const record of ai[name]){
+    if(!isObject(record)||required.some(key=>typeof record[key]!='string'))return`Backup contains an invalid AI ${name} record.`;
+    if(record.id!==undefined&&(!validId(record.id)||aiIds[name].has(record.id)))return`Backup contains an invalid or duplicate AI ${name} ID.`;
+    if(record.id!==undefined)aiIds[name].add(record.id);
+   }
+  }
+  if(ai.emails.some(email=>!hasOnlyStrings(email,['cat','desc','added'])||(email.cat!==undefined&&!['Personal','Development','Other'].includes(email.cat))||!validFlag(email.arch)))return'Backup contains invalid AI email account fields.';
+  if(ai.plats.some(platform=>!hasOnlyStrings(platform,['cat','web','unit'])))return'Backup contains invalid AI platform fields.';
+  if(ai.regs.some(reg=>!hasOnlyStrings(reg,['e','p','plan','unit','cycle','start','reset','lc','sm'])||typeof reg.e!='string'||typeof reg.p!='string'||!validNonNegative(reg.allow)||!validNonNegative(reg.used)||!validNonNegative(reg.rem)||!validDate(reg.start||'')||!validDate(reg.reset||'')||!validDate(reg.lc||'')||!validFlag(reg.arch)||(reg.ps!==undefined&&![0,1,false,true].includes(reg.ps))||(reg.sm!==undefined&&reg.sm!==''&&!['Available','Running low','Exhausted','Awaiting reset','Reset expected','Inactive','Unknown'].includes(reg.sm))||(reg.e&&!aiIds.emails.has(reg.e))||(reg.p&&!aiIds.plats.has(reg.p))))return'Backup contains invalid AI registration fields or links.';
+  if(ai.log.some(entry=>!hasOnlyStrings(entry,['id','reg','e','p','t','x','st'])||(entry.id!==undefined&&!validId(entry.id))||typeof entry.t!='string'||!validDate(entry.t)||!validNonNegative(entry.used)||!validNonNegative(entry.rem)||(entry.reg&&!aiIds.regs.has(entry.reg))||(entry.e&&!aiIds.emails.has(entry.e))||(entry.p&&!aiIds.plats.has(entry.p))))return'Backup contains invalid AI activity fields or links.';
+ }
  return'';
+}
+const hasCredentialFields=value=>Array.isArray(value)?value.some(hasCredentialFields):isObject(value)?Object.entries(value).some(([key,item])=>/(password|passwd|token|secret|api[_-]?key|service[_-]?role|credential)/i.test(key)||hasCredentialFields(item)):false;
+const cloneWorkspace=workspace=>JSON.parse(JSON.stringify(workspace));
+function makeBackupEnvelope(workspace){
+ const snapshot=cloneWorkspace(workspace),invalid=validateBackup(snapshot);
+ if(invalid)throw new Error(`Workspace cannot be exported: ${invalid}`);
+ if(hasCredentialFields(snapshot))throw new Error('Workspace contains a credential-like field. Remove it before exporting to avoid including secrets.');
+ return{format:BACKUP_FORMAT,version:BACKUP_VERSION,application:'Orvian',exportedAt:new Date().toISOString(),metadata:{databaseName:'pos',databaseVersion:1,objectStore:'kv',snapshotKey:'s',snapshotSchemaVersion:1},workspace:snapshot};
+}
+function parseBackupDocument(document){
+ if(!isObject(document))return{error:'Backup must contain a JSON object.'};
+ if(!Object.prototype.hasOwnProperty.call(document,'format'))return{workspace:document};
+ if(document.format!==BACKUP_FORMAT)return{error:'This file is not an Orvian workspace backup.'};
+ if(document.version!==BACKUP_VERSION)return{error:`Unsupported backup version: ${String(document.version)}.`};
+ if(document.application!=='Orvian')return{error:'Backup application name is invalid.'};
+ if(typeof document.exportedAt!='string'||!Number.isFinite(Date.parse(document.exportedAt))||new Date(document.exportedAt).toISOString()!==document.exportedAt)return{error:'Backup export timestamp is invalid.'};
+ const metadata=document.metadata;
+ if(!isObject(metadata)||metadata.databaseName!='pos'||metadata.databaseVersion!==1||metadata.objectStore!='kv'||metadata.snapshotKey!='s'||metadata.snapshotSchemaVersion!==1)return{error:'Backup storage metadata is incompatible with this application.'};
+ if(!Object.prototype.hasOwnProperty.call(document,'workspace'))return{error:'Backup is missing its workspace snapshot.'};
+ return{workspace:document.workspace};
+}
+function setBackupMessage(message,isError=false){
+ backupMessage=message;backupMessageError=isError;
+ const output=$('#backupMessage');
+ if(output){output.textContent=message;output.setAttribute('role',isError?'alert':'status')}
 }
 const live=t=>!t.arch&&t.st!='cancelled',tOf=f=>S.tasks.filter(t=>live(t)&&f(t)),ratio=a=>a.length?a.filter(t=>t.st=='done').length/a.length:0,avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
 const mp=m=>{if(m.ov!=null&&m.ov!=='')return m.ov/100;const a=tOf(t=>t.m==m.id);return a.length?ratio(a):m.st=='Completed'?1:0};
@@ -95,7 +159,7 @@ act(){const days=[...Array(7)].map((_,i)=>ad(i-6)),c=days.map(d=>S.tasks.filter(
 return`<h1>Activity</h1><div class="card"><small>Tasks completed, last 7 days</small><div class="bars">${c.map(v=>`<div style="height:${v/mx*100}%">${v}</div>`).join('')}</div><div class="row">${days.map(d=>`<small style="flex:1;text-align:center">${d.slice(5)}</small>`).join('')}</div></div><div class="card">${S.log.map(l=>`<div class="tr"><div class="tt"><b>${esc(l.x)}</b><small>${new Date(l.t).toLocaleString()}</small></div></div>`).join('')}</div>`},
 rev(){const w=Date.now()-6048e5,dn=S.tasks.filter(k=>k.done>w),od=tOf(k=>k.st!='done'&&k.due&&k.due<d0());return`<h1>Weekly Review</h1><div class="card"><h2>This week</h2><p>${dn.length} tasks completed · ${od.length} overdue · ${S.ideas.filter(i=>i.cr>w).length} ideas captured</p>${dn.map(k=>`<div>✓ ${esc(k.t)} <small>${esc(pn(k.p))}</small></div>`).join('')}<h2 style="margin-top:12px">Still pending</h2>${od.map(k=>`<div class="od">• ${esc(k.t)} <small>${k.due}</small></div>`).join('')||'<div class="empty">Nothing overdue.</div>'}<h2 style="margin-top:12px">Reflection</h2><textarea id="rf" rows="3" placeholder="What worked? What didn’t? What did I learn?"></textarea><h2>Next week</h2><textarea id="nx" rows="3" placeholder="Main priorities…"></textarea><div class="btns"><button class="pri" onclick="A.saveRev()">Save review</button></div></div><h2>History</h2>${S.reviews.map(r=>`<div class="card"><b>${r.dt}</b> · ${r.n} done · ${r.o} overdue<p>${esc(r.rf)}</p><small>Next: ${esc(r.nx)}</small></div>`).join('')||'<div class="empty">No reviews saved.</div>'}`},
 arch(){const t=S.tasks.filter(k=>k.arch||k.st=='cancelled');return`<h1>Archive</h1><h2>Projects</h2><div class="card">${S.projects.filter(p=>p.arch).map(p=>`<div class="tr"><div class="tt"><b>${esc(p.n)}</b></div><button onclick="A.pf('${p.id}','arch',0,1)">Restore</button></div>`).join('')||'<div class="empty">None.</div>'}</div><h2>Tasks</h2><div class="card">${t.map(k=>`<div class="tr"><div class="tt"><b>${esc(k.t)}</b></div><button onclick="A.rest('${k.id}')">Restore</button></div>`).join('')||'<div class="empty">None.</div>'}</div>`},
-set(){return`<h1>Settings</h1><div class="card"><label>Theme<select onchange="S.theme=this.value;cm()">${opts(TH.map(x=>[x[0],x[1]]),S.theme)}</select></label></div><div class="card"><h2>Backup</h2><small>Copy this JSON to back up. Paste a backup below to restore.</small><textarea rows="5" readonly onclick="this.select()">${esc(JSON.stringify(S))}</textarea><textarea id="imp" rows="3" placeholder="Paste backup JSON…" style="margin-top:8px"></textarea><div class="btns"><button onclick="A.imp()">Restore</button><button onclick="A.reset()">Reset to seed</button></div><p id="msg"></p><small>Data lives in this browser only (IndexedDB). It isn’t encrypted or authenticated.</small></div>`},
+set(){return`<h1>Settings</h1><div class="card"><label>Theme<select onchange="S.theme=this.value;cm()">${opts(TH.map(x=>[x[0],x[1]]),S.theme)}</select></label></div><div class="card"><h2>Backup</h2><p>Export a complete JSON workspace backup or restore a backup file. Restore replaces this workspace after confirmation.</p><div class="btns"><button class="pri" onclick="A.exportBackup()">Export Backup</button></div><label for="backupFile">Backup file</label><input id="backupFile" type="file" accept=".json,application/json"><div class="btns"><button onclick="A.impFile()">Import Backup</button></div><p id="backupMessage" role="${backupMessageError?'alert':'status'}" aria-live="polite">${esc(backupMessage)}</p><small>Valid legacy workspace JSON snapshots are also accepted. Data lives in this browser only (IndexedDB); it isn’t encrypted or authenticated.</small><div class="btns"><button onclick="A.reset()">Reset to seed</button></div></div>`},
 search(){const x=q.toLowerCase(),m=s=>(s||'').toLowerCase().includes(x),r=[];S.projects.filter(p=>m(p.n)||m(p.d)).forEach(p=>r.push(['Project',p.n,'',`go('proj','${p.id}')`]));S.tasks.filter(k=>m(k.t)||m(k.d)).forEach(k=>r.push(['Task',k.t,pn(k.p),`A.task('${k.id}')`]));S.ms.filter(k=>m(k.n)).forEach(k=>r.push(['Milestone',k.n,pn(k.p),`go('proj','${k.p}')`]));S.ideas.filter(i=>m(i.t)||m(i.d)).forEach(i=>r.push(['Idea',i.t,'',`go('ideas')`]));S.notes.filter(n=>m(n.t)||m(n.b)).forEach(n=>r.push(['Note',n.t,pn(n.p),`go('notes','${n.id}')`]));
 return`<h1>Search</h1><div class="card">${r.map(a=>`<div class="tr"><span class="pr">${a[0]}</span><div class="tt" onclick="${a[3]}"><b>${esc(a[1])}</b><small>${esc(a[2])}</small></div></div>`).join('')||'<div class="empty">No matches.</div>'}</div>`}};
 const CC={Software:'#3b82f6',Research:'#8b5cf6',Creative:'#ec4899',Writing:'#f59e0b',Personal:'#10b981',Other:'#64748b'},TH=[['system','Auto','linear-gradient(135deg,#f4efe4 50%,#12161c 50%)'],['light','Light','#f4efe4'],['dark','Dark','#12161c'],['sunset','Sunset','#f0532b'],['ocean','Ocean','#0a84d6'],['forest','Forest','#3fd47c'],['grape','Grape','#c084fc']];let tmr={len:25,left:1500,run:0,i:null};const fmt=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'),sw=()=>$('#sw').innerHTML=TH.map(([k,l,c])=>`<button title='${l}' aria-label='${l} theme' class='${S.theme==k?'on':''}' style='background:${c}' onclick='A.th("${k}")'></button>`).join('');
@@ -149,7 +213,60 @@ conv(id,t){const i=S.ideas.find(x=>x.id==id);if(t=='project'){const p={id:uid(),
 newNote(){const n={id:uid(),t:'',b:'',p:'',pin:0,up:Date.now()};S.notes.push(n);go('notes',n.id);sv()},nf(id,k,v,r){const n=S.notes.find(x=>x.id==id);n[k]=v;n.up=Date.now();r?cm():sv()},ndel(id){form('Delete this note?',[],()=>{S.notes=S.notes.filter(n=>n.id!=id);go('notes');sv()})},
 qc(){form('Quick capture',[{k:'k',l:'Type',t:'select',o:['Task','Idea','Note','Project']},{k:'t',l:'Title'},{k:'due',l:'Due (tasks)',t:'date'}],o=>{const t=o.t.trim();if(!t)return;if(o.k=='Task')S.tasks.push({id:uid(),t,st:'todo',pr:'Medium',p:'',m:'',par:'',due:o.due,d:'',cr:Date.now(),done:0});if(o.k=='Idea')S.ideas.push({id:uid(),t,d:'',st:'Inbox',cr:Date.now(),ref:null});if(o.k=='Note')S.notes.push({id:uid(),t,b:'',p:'',pin:0,up:Date.now()});if(o.k=='Project')S.projects.push({id:uid(),n:t,c:'Other',st:'Idea',pr:'Medium',d:'',tgt:'',repo:'',cr:Date.now()});log(o.k+' captured: '+t);cm()})},
 saveRev(){const w=Date.now()-6048e5;S.reviews.unshift({dt:d0(),n:S.tasks.filter(k=>k.done>w).length,o:tOf(k=>k.st!='done'&&k.due&&k.due<d0()).length,rf:$('#rf').value,nx:$('#nx').value});log('Weekly review saved');cm()},
-async imp(){let backup;try{backup=JSON.parse($('#imp').value)}catch(error){$('#msg').textContent='Backup is not valid JSON.';return}const invalid=validateBackup(backup);if(invalid){$('#msg').textContent=invalid;return}const previous=S;try{await saveNow()}catch(error){$('#msg').textContent='Could not safely replace the workspace; existing data is still loaded.';reportSaveFailure(error);return}S=backup;try{render()}catch(error){S=previous;render();$('#msg').textContent='Backup data is not compatible with this workspace; existing data is unchanged.';return}try{await saveNow()}catch(error){S=previous;render();$('#msg').textContent='Restore could not be saved; the previous workspace is still loaded.';reportSaveFailure(error);return}$('#msg').textContent='Restored.'},reset(){form('Replace all data with the seeded workspace?',[],()=>{S=seed();go('dash');sv()})}};
+async exportBackup(){
+ let url='';
+ try{
+  const envelope=makeBackupEnvelope(S),json=JSON.stringify(envelope,null,2),blob=new Blob([json],{type:'application/json'});url=URL.createObjectURL(blob);
+  const link=document.createElement('a');link.href=url;link.download=`orvian-backup-${envelope.exportedAt.slice(0,10)}.json`;document.body.appendChild(link);
+  try{link.click()}finally{link.remove()}
+  setBackupMessage('Backup download prepared successfully.');
+ }catch(error){console.error('Unable to export workspace backup.',error);setBackupMessage('Backup export failed. No backup file was prepared.',true)}
+ finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000)}
+},
+async impFile(){
+ const input=$('#backupFile'),file=input.files&&input.files[0];
+ if(!file){setBackupMessage('Choose a JSON backup file first.',true);return}
+ let snapshot;
+ try{
+  let text;
+  try{text=await file.text()}catch(error){throw new Error('The selected backup file could not be read.')}
+  let documentData;
+  try{documentData=JSON.parse(text)}catch(error){throw new Error('The selected file is not valid JSON.')}
+  const parsed=parseBackupDocument(documentData);
+  if(parsed.error)throw new Error(parsed.error);
+  const invalid=validateBackup(parsed.workspace);
+  if(invalid)throw new Error(invalid);
+  if(hasCredentialFields(parsed.workspace))throw new Error('The backup contains credential-like fields and cannot be imported.');
+  snapshot=cloneWorkspace(parsed.workspace);
+ }catch(error){console.error('Unable to validate workspace backup.',error);setBackupMessage(error.message||'Backup validation failed.',true);input.value='';return}
+ const app=$('#app');
+ try{
+  restoreInProgress=true;app.inert=true;clearTimeout(tm);tm=null;
+  const previous=cloneWorkspace(S);
+  await saveNow();
+  const previousStored=await kv('get');
+  if(previousStored===undefined)throw new Error('The current workspace could not be read safely.');
+  if(!window.confirm('Replace the current Orvian workspace with this backup? This cannot be undone unless you have a separate backup.')){setBackupMessage('Restore cancelled. Your existing workspace was not changed.');return}
+  let committed=false;
+  try{
+   await writeSnapshot(snapshot);committed=true;S=snapshot;render();setBackupMessage('Backup restored successfully.');
+  }catch(error){
+   S=previous;
+   if(committed){
+    try{await writeSnapshot(previousStored)}catch(rollbackError){
+     console.error('Unable to roll back a workspace after a failed refresh.',rollbackError);
+     try{render()}catch(renderError){console.error('Unable to refresh the preserved workspace.',renderError)}
+     setBackupMessage('The backup was saved but the app could not refresh, and automatic recovery failed. Keep this tab open and seek recovery before continuing.',true);
+     return;
+    }
+   }
+   try{render()}catch(renderError){console.error('Unable to refresh the preserved workspace.',renderError)}
+   throw new Error(committed?'The app could not refresh after restoration. The previous workspace was recovered.':'The backup could not be saved. Your existing workspace was preserved.');
+  }
+ }catch(error){console.error('Unable to restore workspace backup.',error);setBackupMessage(error.message||'Restore failed. Your existing workspace was preserved.',true)}
+ finally{restoreInProgress=false;app.inert=false;input.value=''}
+},
+reset(){form('Replace all data with the seeded workspace?',[],()=>{S=seed();go('dash');sv()})}};
 Object.assign(A,{tab(k){aiTab=k;aiE=null;render()},lfk(k,v){lf[k]=v;render()},
 em(id){const e=id?ae(id):{};form(id?'Edit email account':'New email account',[{k:'name',l:'Account name',v:e.name},{k:'email',l:'Email address',t:'email',v:e.email},{k:'cat',l:'Category',t:'select',o:['Personal','Development','Other'],v:e.cat},{k:'desc',l:'Notes (never passwords)',v:e.desc}],o=>{o.email=o.email.trim();if(!o.name.trim()||!/^\S+@\S+\.\S+$/.test(o.email))return toast('Enter a name and a valid email');if(S.ai.emails.some(x=>x.id!=id&&x.email.toLowerCase()==o.email.toLowerCase()))return toast('That email is already added');if(id){Object.assign(e,o);evt({e:id},'Email account updated')}else{const n={id:uid(),...o,added:nowI(),arch:0};S.ai.emails.push(n);evt({e:n.id},'Email account added',n.email)}cm()},id?`<button type='button' onclick="A.earch('${id}')">Archive</button>`:'')},
 earch(id){ae(id).arch=1;S.ai.regs.filter(r=>r.e==id).forEach(r=>r.arch=1);evt({e:id},'Email account archived');$('#dlg').close();aiE=null;cm()},erest(id){ae(id).arch=0;evt({e:id},'Email account restored');cm()},
@@ -162,7 +279,7 @@ setInterval(()=>{if(view=='ai'&&!$('#dlg').open&&!/INPUT|TEXTAREA|SELECT/.test(d
 $('#q').addEventListener('input',e=>A.s(e.target.value));
 $('.top .pri').addEventListener('click',()=>A.qc());
 document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||$('#dlg').open||e.metaKey||e.ctrlKey)return;if(e.key=='/'){e.preventDefault();$('#q').focus()}if(e.key=='c'){e.preventDefault();A.qc()}});
-const flushOnHide=()=>{if(db&&S)saveNow().then(()=>{if(saveFailed){saveFailed=false;toast('Workspace data saved again.')}}).catch(reportSaveFailure)};
+const flushOnHide=()=>{if(!restoreInProgress&&db&&S)saveNow().then(()=>{if(saveFailed){saveFailed=false;toast('Workspace data saved again.')}}).catch(reportSaveFailure)};
 window.addEventListener('pagehide',flushOnHide);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='hidden')flushOnHide()});
 (async()=>{try{db=await idb();const stored=await kv('get'),isNew=stored===undefined;S=isNew?seed():stored;render();if(isNew)await saveNow()}catch(error){console.error('Unable to initialize workspace storage.',error);if(db)db.close();db=null;S=null;$('#nav').innerHTML='';$('#main').innerHTML='<section role="alert"><h1>Unable to load saved workspace</h1><p>Browser storage could not be opened or read. No sample workspace was loaded and no saved records were intentionally replaced.</p><p>Check browser storage permissions, then reload the page.</p></section>'}})();

@@ -4,11 +4,12 @@ Orvian is currently a dependency-free, browser-based personal project workspace.
 It is local-first: the application stores one serialized workspace snapshot in
 IndexedDB and does not currently use a backend or authentication.
 
-## Current development
+## Backups
 
-The current milestone is repository inspection and engineering planning for an
-incremental full-stack upgrade. Runtime behavior and the existing IndexedDB
-database have intentionally not been changed.
+Use **Settings → Export Backup** to download a versioned JSON backup. Import
+accepts exported Orvian backups and valid legacy workspace JSON snapshots.
+Restore validates the data and asks for confirmation before replacing the
+current workspace.
 
 Open `index.html` in a modern browser to run the current application. No build
 step or package installation is required.

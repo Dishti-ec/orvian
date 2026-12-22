@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Added engineering planning documentation for the full-stack migration.
-- Recorded the verified browser architecture, IndexedDB data model, backup
-  findings, proposed PostgreSQL domains, migration plan, and security controls.
-- No application runtime or local database changes were made.
+- Added versioned downloadable JSON backup and validated file import/restore.
+- Kept the existing `pos` IndexedDB database, version, object store, and key.
+- Added restore confirmation, transaction-safe persistence, and explicit
+  success/error feedback.
 

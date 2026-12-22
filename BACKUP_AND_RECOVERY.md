@@ -1,34 +1,77 @@
 # Backup and Recovery
 
-## Current findings
+## Implemented backup format
 
-Settings currently exposes a JSON copy of the in-memory state and accepts a
-paste-based restore. The existing restore validates collections and several
-relationships, saves the current workspace first, and reports failures. The
-export has no explicit backup schema version or export timestamp, and there is
-no downloadable file, checksum, encrypted backup, or automated recovery copy.
-The reset action intentionally replaces the workspace after confirmation.
+Settings downloads a JSON file named `orvian-backup-YYYY-MM-DD.json`. Its
+envelope contains:
 
-## Required backup contract
+- `format`: `orvian-workspace-backup`
+- `version`: `1`
+- `application`: `Orvian`
+- `exportedAt`: ISO 8601 UTC timestamp
+- `metadata`: existing IndexedDB database/store/key and snapshot format version
+- `workspace`: complete JSON-compatible workspace snapshot
 
-The next implementation should export:
+The snapshot includes all current collections and settings: projects, phases,
+milestones, tasks, ideas, notes, weekly reviews, activity log, focus, theme,
+focus timer history, and AI ecosystem records.
 
-- `backupSchemaVersion`
-- `exportedAt` in UTC
-- application version
-- complete workspace data, including preferences and AI records
-- source database identity and migration metadata where applicable
+Example envelope:
 
-Before restore, validate the envelope, supported version, collection shapes,
-stable IDs, ownership-independent relationships, and duplicate/cyclic
-references. Never replace data silently; require an explicit confirmation and
-offer a pre-restore export. A failed restore must leave the prior workspace
-loaded and persisted.
+```json
+{
+  "format": "orvian-workspace-backup",
+  "version": 1,
+  "application": "Orvian",
+  "exportedAt": "2026-12-22T09:38:05.648Z",
+  "metadata": {
+    "databaseName": "pos",
+    "databaseVersion": 1,
+    "objectStore": "kv",
+    "snapshotKey": "s",
+    "snapshotSchemaVersion": 1
+  },
+  "workspace": {
+    "projects": [],
+    "phases": [],
+    "ms": [],
+    "tasks": [],
+    "ideas": [],
+    "notes": [],
+    "reviews": [],
+    "log": [],
+    "focus": "",
+    "theme": "system",
+    "ai": {
+      "emails": [],
+      "regs": [],
+      "log": [],
+      "plats": []
+    }
+  }
+}
+```
 
-## Recovery strategy
+Import supports this envelope and valid legacy raw workspace snapshots. It
+validates required collections, record shapes, safe unique IDs, the seven
+supported themes, and project/phase/milestone/task/note/AI references before
+asking for replacement confirmation. Credential-like property names are
+rejected for both import and export.
 
-Maintain the local database until cloud migration verification succeeds.
-Support local export download, verified restore, and cloud recovery from
-server-side backups. Document the recovery point objective, retention policy,
-and who can access backups before production launch.
+Restore persists with a single IndexedDB `kv` transaction and only updates the
+in-memory workspace after transaction completion. A failed write keeps the
+previous state; if rendering unexpectedly fails after a successful write, the
+previous stored snapshot is written back.
+
+## Remaining recovery limits
+
+Backups are plain JSON and are not encrypted. Download success means the
+browser prepared and initiated the download; the application cannot verify
+that the user retained the file. There is no checksum or automatic/cloud
+recovery copy. The reset action remains a separate confirmed destructive
+operation.
+
+Maintain the local database until any future cloud migration is verified.
+Cloud recovery, checksums, encryption, and a pre-restore automatic export are
+not implemented in this task.
 
