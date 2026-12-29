@@ -10,8 +10,11 @@
 
 ## Recommended next tasks
 
-1. Add a versioned backup envelope and downloadable export while preserving the
-   `pos` database and current restore behavior.
+1. ~~Add a versioned backup envelope and downloadable export while preserving the
+   `pos` database and current restore behavior.~~ **Completed in v0.1.0.**
+   Implemented in `script.js`: `makeBackupEnvelope`, `parseBackupDocument`,
+   `validateBackup`, `exportBackup`, and `impFile`. Format documented in
+   `BACKUP_AND_RECOVERY.md`.
 2. Extract and test the local data-access and validation services without
    changing the UI.
 3. Add focused browser tests for backup/restore, relationships, themes, and
@@ -29,4 +32,3 @@
 Do not introduce a framework, Express server, fake authentication, seed reset,
 automatic local deletion, or deployment until the relevant design decision and
 review evidence exist.
-

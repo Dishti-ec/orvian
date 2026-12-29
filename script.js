@@ -1,3 +1,14 @@
+// uid() produces a short lowercase alphanumeric string ([a-z0-9], up to 7 chars).
+// Inline event-handler generation embeds entity IDs directly into onclick attribute
+// strings (e.g. onclick="A.task('${id}')") without additional quoting. That is safe
+// only because the current output contains no characters that could break out of a
+// single-quoted JS string in an HTML attribute. Any change to this format — adding
+// hyphens, underscores, uppercase letters, or other characters — must be accompanied
+// by a review of every inline event-handler template in this file.
+// Note: validateBackup() accepts IDs matching /^[A-Za-z0-9_-]{1,128}$/ in imported
+// files, which is broader than what uid() generates. That discrepancy is intentional:
+// imported IDs may originate from a different source, but locally created IDs remain
+// alphanumeric-only until this function is changed.
 const $=s=>document.querySelector(s),uid=()=>Math.random().toString(36).slice(2,9);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dstr=d=>d.toLocaleDateString('en-CA'),d0=()=>dstr(new Date()),ad=n=>{const d=new Date();d.setDate(d.getDate()+n);return dstr(d)};

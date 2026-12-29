@@ -1,0 +1,82 @@
+# Orvian — .gitignore
+# This project is a dependency-free browser application.
+# No build step or package manager is required to run it.
+# These patterns guard against accidental commits if tooling is added later.
+
+# ── OS-generated files ────────────────────────────────────────────────────────
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+
+# ── Editor and IDE files ──────────────────────────────────────────────────────
+
+# Vim / Neovim
+*.swp
+*.swo
+*.swn
+.netrwhist
+
+# Emacs
+\#*\#
+.#*
+
+# VS Code (keep .vscode/extensions.json if used for recommendations,
+# but ignore personal workspace settings and debug configs)
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
+.vscode/*.code-workspace
+
+# JetBrains IDEs
+.idea/
+*.iml
+
+# ── Dependencies ──────────────────────────────────────────────────────────────
+
+node_modules/
+
+# ── Environment and secrets ───────────────────────────────────────────────────
+# Never commit real credentials. Use .env.example for safe, documented templates.
+
+.env
+.env.*
+!.env.example
+
+# ── Build output ──────────────────────────────────────────────────────────────
+
+dist/
+build/
+out/
+.output/
+
+# ── Supabase ──────────────────────────────────────────────────────────────────
+# Local Supabase CLI state; never contains the anon/public key,
+# but may contain migration state and service-role references.
+
+.supabase/
+
+# ── Logs and temporary files ──────────────────────────────────────────────────
+
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.npm/
+.cache/
+tmp/
+temp/
